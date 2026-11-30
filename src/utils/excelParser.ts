@@ -1,30 +1,20 @@
-import * as XLSX from 'xlsx';
+import * as XLSX from "xlsx";
 
 // ============================================================================
-// 1. TIPE DATA & INTERFACES (SESUAI SKEMA DATABASE SUPABASE)
+// TIPE BERSAMA UNTUK PRATINJAU & VALIDASI IMPOR EXCEL
 // ============================================================================
 
-export type JenisKelamin = 'L' | 'P';
-export type JenisKelaminArab = 'ذكر' | 'أنثى';
-export type TipologiSantri = 'MONDOK' | 'ANSHOR';
-
-export interface RowValidationError {
+export interface ParseRowError {
   rowNumber: number;
   identifier: string;
-  field: string;
   message: string;
 }
 
 export interface ParsePreviewResult<T> {
   isValid: boolean;
-  headersDetected: string[];
   validRows: T[];
-  invalidRows: Array<{
-    rowNumber: number;
-    rawData: Record<string, unknown>;
-    errors: string[];
-  }>;
-  errors: RowValidationError[];
+  invalidRows: Record<string, unknown>[];
+  errors: ParseRowError[];
   summary: {
     totalRows: number;
     validCount: number;
@@ -32,32 +22,453 @@ export interface ParsePreviewResult<T> {
   };
 }
 
-/** Sesuai tabel public.santri */
+// ============================================================================
+// HELPER NORMALISASI HEADER & BACA SHEET DINAMIS (MULTI-SHEET SCAN)
+// ============================================================================
+
+function normalizeKey(key: string): string {
+  return key
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, "")
+    .replace(/[^a-z0-9]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "");
+}
+
+function readNormalizedSheetRows(buffer: ArrayBuffer): {
+  rows: Array<{
+    rowNumber: number;
+    data: Record<string, unknown>;
+    raw: Record<string, unknown>;
+  }>;
+} {
+  const workbook = XLSX.read(buffer, { type: "array" });
+  if (workbook.SheetNames.length === 0) {
+    throw new Error("File spreadsheet kosong atau tidak memiliki sheet.");
+  }
+
+  const knownHeaders = new Set([
+    "no_peserta",
+    "nis",
+    "nama_latin",
+    "nama_lengkap",
+    "nip",
+    "mata_pelajaran",
+    "mapel",
+    "nilai_akhir",
+    "nilai_tulis",
+  ]);
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) continue;
+
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: "",
+    });
+    if (matrix.length === 0) continue;
+
+    let headerRowIdx = -1;
+    for (let i = 0; i < Math.min(matrix.length, 15); i++) {
+      const rowCells = (matrix[i] ?? []).map((cell) =>
+        normalizeKey(String(cell ?? ""))
+      );
+      const matchCount = rowCells.filter((cell) => knownHeaders.has(cell)).length;
+      if (matchCount >= 2 || rowCells.some((cell) => knownHeaders.has(cell))) {
+        headerRowIdx = i;
+        break;
+      }
+    }
+
+    if (headerRowIdx === -1) continue;
+
+    const headerCells = (matrix[headerRowIdx] ?? []).map((cell) =>
+      String(cell ?? "").trim()
+    );
+    const normalizedHeaders = headerCells.map(normalizeKey);
+
+    const rows: Array<{
+      rowNumber: number;
+      data: Record<string, unknown>;
+      raw: Record<string, unknown>;
+    }> = [];
+
+    for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+      const rowArr = matrix[r] ?? [];
+      const data: Record<string, unknown> = {};
+      const raw: Record<string, unknown> = {};
+      let hasAnyValue = false;
+
+      normalizedHeaders.forEach((normKey, cIdx) => {
+        if (!normKey) return;
+        const val = rowArr[cIdx] ?? "";
+        if (String(val).trim() !== "") hasAnyValue = true;
+        data[normKey] = val;
+        raw[headerCells[cIdx] || normKey] = val;
+      });
+
+      if (hasAnyValue) {
+        rows.push({ rowNumber: r + 1, data, raw });
+      }
+    }
+
+    if (rows.length > 0) {
+      return { rows };
+    }
+  }
+
+  return { rows: [] };
+}
+
+// ============================================================================
+// 1. MODUL SANTRI (public.santri)
+// ============================================================================
+
 export interface SantriImportRow {
   no_peserta: string;
-  nis: string | null;
+  nis?: string | null;
   nama_latin: string;
-  nama_arab: string | null;
-  jk: JenisKelamin;
-  jk_arab: JenisKelaminArab;
-  asal: string | null;
-  daerah: string | null; // Versi bahasa Arab dari kolom asal
-  kelas_id: number | null;
-  tipologi_santri: TipologiSantri;
+  nama_arab?: string | null;
+  jk: "L" | "P";
+  jk_arab?: string | null;
+  tempat_lahir?: string | null;
+  tanggal_lahir?: string | null;
+  asal?: string | null;
+  daerah?: string | null;
+  kelas_id?: number | null;
+  tipologi_santri?: string | null;
+  is_active: boolean;
   preview?: {
+    nama_kelas: string;
     kelas_nama: string;
   };
 }
 
-/** Sesuai tabel public.guru_profiles */
-export interface GuruImportRow {
-  nip: string | null;
-  nama_lengkap: string;
-  nama_arab: string | null;
-  no_hp: string | null;
+export function downloadTemplateSantri() {
+  const sampleRows = [
+    {
+      no_peserta: "2026001",
+      nis: "1020301",
+      nama_latin: "Ahmad Fauzi",
+      nama_arab: "أحمد فوزي",
+      jk: "L",
+      asal: "Garut",
+      daerah: "Jawa Barat",
+      kelas: "1 KUI A",
+      tipologi_santri: "Mukim",
+    },
+    {
+      no_peserta: "2026002",
+      nis: "1020302",
+      nama_latin: "Siti Aminah",
+      nama_arab: "ستي أمينة",
+      jk: "P",
+      asal: "Bandung",
+      daerah: "Jawa Barat",
+      kelas: "1 KUI B",
+      tipologi_santri: "Mukim",
+    },
+  ];
+
+  const worksheet = XLSX.utils.json_to_sheet(sampleRows);
+  worksheet["!cols"] = [
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 26 },
+    { wch: 24 },
+    { wch: 8 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 16 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "Data_Santri");
+  XLSX.writeFile(workbook, "Template_Import_Santri.xlsx");
 }
 
-/** Sesuai tabel public.nilai_mapel */
+export async function parseSantriSpreadsheet(
+  file: File,
+  refs: {
+    existingNoPesertaSet?: Set<string>;
+    existingNisSet?: Set<string>;
+    kelasLookupMap: Map<string, number>;
+  }
+): Promise<ParsePreviewResult<SantriImportRow>> {
+  const buffer = await file.arrayBuffer();
+  const { rows } = readNormalizedSheetRows(buffer);
+
+  const validRows: SantriImportRow[] = [];
+  const invalidRows: Record<string, unknown>[] = [];
+  const errors: ParseRowError[] = [];
+  const seenNoPeserta = new Set<string>();
+  const seenNis = new Set<string>();
+
+  rows.forEach(({ rowNumber, data, raw }) => {
+    const noPeserta = String(data.no_peserta ?? "").trim();
+    const nis = String(data.nis ?? "").trim();
+    const namaLatin = String(data.nama_latin ?? data.nama ?? "").trim();
+    const namaArab = String(data.nama_arab ?? "").trim();
+    const rawJk = String(data.jk ?? data.jenis_kelamin ?? "").trim().toUpperCase();
+    const rawJkArab = String(data.jk_arab ?? "").trim();
+    const tempatLahir = String(data.tempat_lahir ?? "").trim();
+    const tanggalLahir = String(data.tanggal_lahir ?? "").trim();
+    const asal = String(data.asal ?? "").trim();
+    const daerah = String(data.daerah ?? "").trim();
+    const rawKelas = String(data.kelas ?? data.nama_kelas ?? "").trim();
+    const tipologi = String(data.tipologi_santri ?? data.tipologi ?? "").trim();
+
+    if (!noPeserta && !namaLatin && !nis) return;
+
+    const identifier = noPeserta || namaLatin || `Baris ${rowNumber}`;
+
+    if (!noPeserta) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: "Kolom no_peserta wajib diisi.",
+      });
+      return;
+    }
+
+    if (refs.existingNoPesertaSet?.has(noPeserta)) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: `No Peserta "${noPeserta}" sudah terdaftar di database.`,
+      });
+      return;
+    }
+
+    if (seenNoPeserta.has(noPeserta)) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: `Duplikat no_peserta "${noPeserta}" di dalam file Excel.`,
+      });
+      return;
+    }
+    seenNoPeserta.add(noPeserta);
+
+    if (nis) {
+      if (refs.existingNisSet?.has(nis)) {
+        invalidRows.push(raw);
+        errors.push({
+          rowNumber,
+          identifier,
+          message: `NIS "${nis}" duplikat atau sudah terdaftar di database.`,
+        });
+        return;
+      }
+      if (seenNis.has(nis)) {
+        invalidRows.push(raw);
+        errors.push({
+          rowNumber,
+          identifier,
+          message: `NIS "${nis}" duplikat atau sudah terdaftar di file Excel.`,
+        });
+        return;
+      }
+      seenNis.add(nis);
+    }
+
+    if (!namaLatin) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: "Kolom nama_latin wajib diisi.",
+      });
+      return;
+    }
+
+    if (rawJk !== "L" && rawJk !== "P") {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: `Jenis kelamin "${rawJk}" tidak valid (isi L atau P).`,
+      });
+      return;
+    }
+
+    let kelasId: number | null = null;
+    if (rawKelas) {
+      const foundId = refs.kelasLookupMap.get(rawKelas.toLowerCase());
+      if (foundId === undefined) {
+        invalidRows.push(raw);
+        errors.push({
+          rowNumber,
+          identifier,
+          message: `Kelas "${rawKelas}" tidak ditemukan di master kelas.`,
+        });
+        return;
+      }
+      kelasId = foundId;
+    }
+
+    const jkArab = rawJkArab || (rawJk === "L" ? "ذكر" : "أنثى");
+    const kelasLabel = rawKelas || "-";
+
+    validRows.push({
+      no_peserta: noPeserta,
+      nis: nis || null,
+      nama_latin: namaLatin,
+      nama_arab: namaArab || null,
+      jk: rawJk,
+      jk_arab: jkArab,
+      tempat_lahir: tempatLahir || null,
+      tanggal_lahir: tanggalLahir || null,
+      asal: asal || null,
+      daerah: daerah || null,
+      kelas_id: kelasId,
+      tipologi_santri: tipologi || null,
+      is_active: true,
+      preview: {
+        nama_kelas: kelasLabel,
+        kelas_nama: kelasLabel,
+      },
+    });
+  });
+
+  return {
+    isValid: errors.length === 0 && invalidRows.length === 0,
+    validRows,
+    invalidRows,
+    errors,
+    summary: {
+      totalRows: validRows.length + invalidRows.length,
+      validCount: validRows.length,
+      invalidCount: invalidRows.length,
+    },
+  };
+}
+
+// ============================================================================
+// 2. MODUL GURU PENGAJAR (public.guru_profiles)
+// ============================================================================
+
+export interface GuruImportRow {
+  nip?: string | null;
+  nama_lengkap: string;
+  nama_arab?: string | null;
+  no_hp?: string | null;
+  email?: string | null;
+}
+
+export function downloadTemplateGuru() {
+  const sampleRows = [
+    {
+      nip: "198501012010011001",
+      nama_lengkap: "Ustadz Ahmad Syafi'i",
+      nama_arab: "الأستاذ أحمد شافعي",
+      no_hp: "081234567890",
+      email: "ahmad.syafii@pesantren.id",
+    },
+    {
+      nip: "199005122015022002",
+      nama_lengkap: "Ustadzah Fatimah Azzahra",
+      nama_arab: "الأستاذة فاطمة الزهراء",
+      no_hp: "082345678901",
+      email: "fatimah.azzahra@pesantren.id",
+    },
+  ];
+
+  const worksheet = XLSX.utils.json_to_sheet(sampleRows);
+  worksheet["!cols"] = [
+    { wch: 22 },
+    { wch: 28 },
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 28 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "Data_Guru");
+  XLSX.writeFile(workbook, "Template_Import_Guru.xlsx");
+}
+
+export async function parseGuruSpreadsheet(
+  file: File,
+  existingNipSet: Set<string> = new Set()
+): Promise<ParsePreviewResult<GuruImportRow>> {
+  const buffer = await file.arrayBuffer();
+  const { rows } = readNormalizedSheetRows(buffer);
+
+  const validRows: GuruImportRow[] = [];
+  const invalidRows: Record<string, unknown>[] = [];
+  const errors: ParseRowError[] = [];
+  const seenNip = new Set<string>();
+
+  rows.forEach(({ rowNumber, data, raw }) => {
+    const nip = String(data.nip ?? "").trim();
+    const namaLengkap = String(data.nama_lengkap ?? data.nama ?? "").trim();
+    const namaArab = String(data.nama_arab ?? "").trim();
+    const noHp = String(data.no_hp ?? data.no_telepon ?? data.hp ?? "").trim();
+    const email = String(data.email ?? "").trim();
+
+    if (!nip && !namaLengkap && !email) return;
+
+    const identifier = namaLengkap || nip || `Baris ${rowNumber}`;
+
+    if (!namaLengkap) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: "Kolom nama_lengkap wajib diisi.",
+      });
+      return;
+    }
+
+    if (nip) {
+      if (seenNip.has(nip) || existingNipSet.has(nip)) {
+        invalidRows.push(raw);
+        errors.push({
+          rowNumber,
+          identifier,
+          message: `NIP "${nip}" sudah terdaftar atau duplikat di file.`,
+        });
+        return;
+      }
+      seenNip.add(nip);
+    }
+
+    const rowObj: GuruImportRow = {
+      nip: nip || null,
+      nama_lengkap: namaLengkap,
+      nama_arab: namaArab || null,
+      no_hp: noHp || null,
+    };
+    if (email) {
+      rowObj.email = email;
+    }
+
+    validRows.push(rowObj);
+  });
+
+  return {
+    isValid: errors.length === 0 && invalidRows.length === 0,
+    validRows,
+    invalidRows,
+    errors,
+    summary: {
+      totalRows: validRows.length + invalidRows.length,
+      validCount: validRows.length,
+      invalidCount: invalidRows.length,
+    },
+  };
+}
+
+// ============================================================================
+// 3. MODUL IMPOR NILAI AKHIR MAPEL SEKOLAH UMUM (DAPODIK SMP & SMK)
+// ============================================================================
+
 export interface NilaiMapelImportRow {
   santri_id: string;
   mapel_id: number;
@@ -69,17 +480,251 @@ export interface NilaiMapelImportRow {
     nama_santri: string;
     nama_mapel: string;
     nama_semester: string;
+    nilai_akhir: number;
   };
 }
 
-/** Data untuk ekspor master rekapitulasi nilai akhir pondok */
+export interface NilaiMapelReferences {
+  santriLookupMap: Map<string, { id: string; nama_latin: string } | string>;
+  umumMapelLookupMap?: Map<string, { id: number; nama_latin: string }>;
+  mapelLookupMap?: Map<
+    string,
+    { id: number; nama_latin?: string; nama_mapel?: string; kategori?: string } | number
+  >;
+  pondokMapelSet?: Set<string>;
+  semesterLookupMap: Map<string, { id: number; label: string } | number>;
+  defaultSemester?: { id: number; label: string };
+  defaultSemesterId?: number;
+}
+
+export function downloadTemplateNilaiMapel() {
+  const sampleRows = [
+    {
+      no_peserta: "2026001",
+      nama_santri: "Ahmad Fauzi",
+      mata_pelajaran: "Matematika",
+      semester: "Genap 2025/2026",
+      nilai_akhir: 86,
+    },
+    {
+      no_peserta: "2026001",
+      nama_santri: "Ahmad Fauzi",
+      mata_pelajaran: "Bahasa Indonesia",
+      semester: "Genap 2025/2026",
+      nilai_akhir: 88,
+    },
+    {
+      no_peserta: "2026002",
+      nama_santri: "Siti Aminah",
+      mata_pelajaran: "Bahasa Inggris",
+      semester: "Genap 2025/2026",
+      nilai_akhir: 90,
+    },
+  ];
+
+  const worksheet = XLSX.utils.json_to_sheet(sampleRows);
+  worksheet["!cols"] = [
+    { wch: 16 },
+    { wch: 26 },
+    { wch: 24 },
+    { wch: 20 },
+    { wch: 14 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "Nilai_Umum_Dapodik");
+  XLSX.writeFile(workbook, "Template_Import_Nilai_Umum_Dapodik.xlsx");
+}
+
+export async function parseNilaiMapelSpreadsheet(
+  file: File,
+  refs: NilaiMapelReferences
+): Promise<ParsePreviewResult<NilaiMapelImportRow>> {
+  const buffer = await file.arrayBuffer();
+  const { rows } = readNormalizedSheetRows(buffer);
+
+  const validRows: NilaiMapelImportRow[] = [];
+  const invalidRows: Record<string, unknown>[] = [];
+  const errors: ParseRowError[] = [];
+
+  rows.forEach(({ rowNumber, data, raw }) => {
+    const noPeserta = String(data.no_peserta ?? data.nis ?? "").trim();
+    const rawMapel = String(
+      data.mata_pelajaran ?? data.mapel ?? data.kode_mapel ?? ""
+    ).trim();
+    const rawSemester = String(data.semester ?? "").trim();
+    const hasNilaiAkhir =
+      data.nilai_akhir !== "" && data.nilai_akhir !== undefined;
+    const rawNilai = hasNilaiAkhir
+      ? data.nilai_akhir
+      : data.nilai !== "" && data.nilai !== undefined
+        ? data.nilai
+        : data.nilai_tulis;
+
+    if (!noPeserta && !rawMapel && (rawNilai === "" || rawNilai === undefined)) {
+      return;
+    }
+
+    const identifier = `${noPeserta || "?"} - ${rawMapel || "?"}`;
+
+    const rawSantri = refs.santriLookupMap.get(noPeserta);
+    if (!rawSantri) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: `No Peserta "${noPeserta}" tidak ditemukan di data santri aktif.`,
+      });
+      return;
+    }
+    const santri =
+      typeof rawSantri === "string"
+        ? { id: rawSantri, nama_latin: String(data.nama_santri ?? noPeserta) }
+        : rawSantri;
+
+    const mapelKey = rawMapel.toLowerCase();
+    if (refs.pondokMapelSet?.has(mapelKey)) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: `"${rawMapel}" adalah mapel Pondok (diinput manual oleh Guru Mapel, bukan lewat impor Dapodik).`,
+      });
+      return;
+    }
+
+    let mapelId: number | undefined;
+    let mapelLabel = rawMapel;
+
+    if (refs.umumMapelLookupMap) {
+      const found = refs.umumMapelLookupMap.get(mapelKey);
+      if (found) {
+        mapelId = found.id;
+        mapelLabel = found.nama_latin;
+      }
+    } else if (refs.mapelLookupMap) {
+      const found = refs.mapelLookupMap.get(mapelKey);
+      if (typeof found === "number") {
+        mapelId = found;
+      } else if (found) {
+        if (found.kategori === "Pondok") {
+          invalidRows.push(raw);
+          errors.push({
+            rowNumber,
+            identifier,
+            message: `"${rawMapel}" adalah mapel Pondok (diinput manual oleh Guru Mapel).`,
+          });
+          return;
+        }
+        mapelId = found.id;
+        mapelLabel = found.nama_latin ?? found.nama_mapel ?? rawMapel;
+      }
+    }
+
+    if (mapelId === undefined) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: `Mata pelajaran umum "${rawMapel}" tidak terdaftar di master mapel kategori Umum.`,
+      });
+      return;
+    }
+
+    let semesterId: number | undefined;
+    let semesterLabel = rawSemester || "Semester Aktif";
+
+    if (rawSemester) {
+      const foundSem = refs.semesterLookupMap.get(rawSemester.toLowerCase());
+      if (typeof foundSem === "number") {
+        semesterId = foundSem;
+      } else if (foundSem) {
+        semesterId = foundSem.id;
+        semesterLabel = foundSem.label;
+      }
+    } else if (refs.defaultSemester) {
+      semesterId = refs.defaultSemester.id;
+      semesterLabel = refs.defaultSemester.label;
+    } else if (refs.defaultSemesterId !== undefined) {
+      semesterId = refs.defaultSemesterId;
+    }
+
+    if (semesterId === undefined) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: `Semester "${rawSemester}" tidak dikenali.`,
+      });
+      return;
+    }
+
+    const nilaiAkhir = Number(rawNilai);
+    if (
+      rawNilai === "" ||
+      rawNilai === null ||
+      rawNilai === undefined ||
+      Number.isNaN(nilaiAkhir) ||
+      nilaiAkhir < 0 ||
+      nilaiAkhir > 100
+    ) {
+      invalidRows.push(raw);
+      errors.push({
+        rowNumber,
+        identifier,
+        message: `Nilai akhir "${rawNilai}" tidak valid (harus angka 0–100).`,
+      });
+      return;
+    }
+
+    const rawLisan =
+      !hasNilaiAkhir &&
+      data.nilai_lisan !== "" &&
+      data.nilai_lisan !== undefined &&
+      data.nilai_lisan !== null
+        ? Number(data.nilai_lisan)
+        : null;
+
+    validRows.push({
+      santri_id: santri.id,
+      mapel_id: mapelId,
+      semester_id: semesterId,
+      nilai_tulis: Number(nilaiAkhir.toFixed(2)),
+      nilai_lisan: rawLisan !== null && !Number.isNaN(rawLisan) ? rawLisan : null,
+      preview: {
+        no_peserta: noPeserta,
+        nama_santri: santri.nama_latin,
+        nama_mapel: mapelLabel,
+        nama_semester: semesterLabel,
+        nilai_akhir: Number(nilaiAkhir.toFixed(2)),
+      },
+    });
+  });
+
+  return {
+    isValid: errors.length === 0 && invalidRows.length === 0,
+    validRows,
+    invalidRows,
+    errors,
+    summary: {
+      totalRows: validRows.length + invalidRows.length,
+      validCount: validRows.length,
+      invalidCount: invalidRows.length,
+    },
+  };
+}
+
+// ============================================================================
+// 4. MODUL EKSPOR REKAPITULASI NILAI AKHIR PONDOK (.xlsx)
+// ============================================================================
+
 export interface MasterRekapNilaiItem {
   noPeserta: string;
   namaLatin: string;
   namaArab?: string;
-  jk: JenisKelamin;
+  jk: "L" | "P" | string;
   kelasPondok: string;
-  jenjangFormal: 'SMP' | 'SMK';
+  jenjangFormal: "SMP" | "SMK" | string;
   kelasFormal: string;
   semester: string;
   tahunAjaran: string;
@@ -89,581 +734,55 @@ export interface MasterRekapNilaiItem {
   rataRataUmum: number;
   nilaiAkhirGabungan: number;
   predikat: string;
-  peringkat?: number;
 }
 
-// ============================================================================
-// 2. HELPER INTERNAL (PEMBACAAN SPREADSHEET & DETEKSI HEADER OTOMATIS)
-// ============================================================================
-
-const normalizeKey = (val: unknown): string =>
-  String(val ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
-
-async function readSheetWithAutoHeader(
-  file: File,
-  requiredSignatureColumns: string[]
-): Promise<{
-  headers: string[];
-  rows: Array<{ rowNumber: number; data: Record<string, unknown> }>;
-}> {
-  const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: 'array', codepage: 65001 });
-  const firstSheetName = workbook.SheetNames[0];
-
-  if (!firstSheetName) {
-    throw new Error('File spreadsheet kosong atau tidak memiliki worksheet.');
-  }
-
-  const worksheet = workbook.Sheets[firstSheetName];
-  const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
-    header: 1,
-    defval: '',
-    blankrows: false,
-  });
-
-  if (matrix.length === 0) {
-    throw new Error('Tidak ditemukan data di dalam file spreadsheet.');
-  }
-
-  const normalizedSignatures = requiredSignatureColumns.map(normalizeKey);
-  let headerRowIndex = -1;
-
-  for (let i = 0; i < Math.min(matrix.length, 15); i++) {
-    const rowCells = (matrix[i] || []).map(normalizeKey);
-    const allMatched = normalizedSignatures.every((sig) => rowCells.includes(sig));
-    if (allMatched) {
-      headerRowIndex = i;
-      break;
-    }
-  }
-
-  if (headerRowIndex === -1) {
-    throw new Error(
-      `Format kolom template tidak sesuai. Pastikan header wajib tersedia: ${requiredSignatureColumns.join(', ')}`
-    );
-  }
-
-  const rawHeaders = (matrix[headerRowIndex] || []).map((h) => String(h ?? '').trim());
-  const rows: Array<{ rowNumber: number; data: Record<string, unknown> }> = [];
-
-  for (let r = headerRowIndex + 1; r < matrix.length; r++) {
-    const rowArr = matrix[r] || [];
-    const isCompletelyEmpty = rowArr.every((cell) => String(cell ?? '').trim() === '');
-    if (isCompletelyEmpty) continue;
-
-    const record: Record<string, unknown> = {};
-    rawHeaders.forEach((header, colIdx) => {
-      if (header) {
-        record[header] = rowArr[colIdx] ?? '';
-      }
-    });
-
-    rows.push({
-      rowNumber: r + 1,
-      data: record,
-    });
-  }
-
-  return { headers: rawHeaders.filter(Boolean), rows };
-}
-
-function getFieldByAlias(row: Record<string, unknown>, aliases: string[]): string {
-  const normalizedAliases = aliases.map(normalizeKey);
-  for (const [key, value] of Object.entries(row)) {
-    if (normalizedAliases.includes(normalizeKey(key))) {
-      return String(value ?? '').trim();
-    }
-  }
-  return '';
-}
-
-// ============================================================================
-// 3. PARSER & TEMPLATE SANTRI (public.santri)
-// ============================================================================
-
-export async function parseSantriSpreadsheet(
-  file: File,
-  options: {
-    existingNoPesertaSet?: Set<string>;
-    existingNisSet?: Set<string>;
-    kelasLookupMap?: Map<string, number>; // key: nama_kelas.toLowerCase(), value: kelas.id
-  } = {}
-): Promise<ParsePreviewResult<SantriImportRow>> {
-  const {
-    existingNoPesertaSet = new Set(),
-    existingNisSet = new Set(),
-    kelasLookupMap = new Map(),
-  } = options;
-
-  const requiredHeaders = ['No Peserta', 'Nama Latin', 'JK'];
-  const { headers, rows } = await readSheetWithAutoHeader(file, requiredHeaders);
-
-  const validRows: SantriImportRow[] = [];
-  const invalidRows: Array<{
-    rowNumber: number;
-    rawData: Record<string, unknown>;
-    errors: string[];
-  }> = [];
-  const errors: RowValidationError[] = [];
-
-  const seenNoPeserta = new Set<string>();
-  const seenNis = new Set<string>();
-
-  for (const { rowNumber, data } of rows) {
-    const rowErrors: string[] = [];
-
-    const noPeserta = getFieldByAlias(data, ['No Peserta', 'No. Peserta', 'no_peserta']);
-    const nisRaw = getFieldByAlias(data, ['NIS', 'nis']);
-    const namaLatin = getFieldByAlias(data, ['Nama Latin', 'nama_latin', 'Nama Santri']);
-    const namaArabRaw = getFieldByAlias(data, ['Nama Arab', 'nama_arab']);
-    const jkRaw = getFieldByAlias(data, ['JK', 'jk', 'Jenis Kelamin']).toUpperCase();
-    const jkArabRaw = getFieldByAlias(data, ['JK Arab', 'jk_arab']);
-    const asalRaw = getFieldByAlias(data, ['Asal', 'asal']);
-    const daerahArabRaw = getFieldByAlias(data, ['Daerah', 'daerah']);
-    const kelasNama = getFieldByAlias(data, ['Kelas', 'kelas']);
-    const tipologiRaw = getFieldByAlias(data, [
-      'Tipologi Santri',
-      'tipologi_santri',
-      'Tipologi',
-    ]).toUpperCase();
-
-    if (!noPeserta) {
-      rowErrors.push('No Peserta wajib diisi.');
-    } else if (noPeserta.length > 100) {
-      rowErrors.push('No Peserta maksimal 100 karakter.');
-    } else if (seenNoPeserta.has(noPeserta)) {
-      rowErrors.push(`Duplikat No Peserta "${noPeserta}" di dalam file.`);
-    } else if (existingNoPesertaSet.has(noPeserta)) {
-      rowErrors.push(`No Peserta "${noPeserta}" sudah terdaftar di database.`);
-    }
-
-    if (nisRaw) {
-      if (nisRaw.length > 30) {
-        rowErrors.push('NIS maksimal 30 karakter.');
-      } else if (seenNis.has(nisRaw) || existingNisSet.has(nisRaw)) {
-        rowErrors.push(`NIS "${nisRaw}" duplikat atau sudah terdaftar.`);
-      }
-      seenNis.add(nisRaw);
-    }
-
-    if (!namaLatin) {
-      rowErrors.push('Nama Latin wajib diisi.');
-    } else if (namaLatin.length > 150) {
-      rowErrors.push('Nama Latin maksimal 150 karakter.');
-    }
-
-    if (jkRaw !== 'L' && jkRaw !== 'P') {
-      rowErrors.push(`JK "${jkRaw}" tidak valid (harus L atau P).`);
-    }
-
-    if (jkArabRaw && jkArabRaw !== 'ذكر' && jkArabRaw !== 'أنثى') {
-      rowErrors.push(`JK Arab "${jkArabRaw}" tidak valid (harus ذكر atau أنثى).`);
-    }
-
-    const tipologi: TipologiSantri =
-      tipologiRaw === '' ? 'MONDOK' : (tipologiRaw as TipologiSantri);
-    if (tipologi !== 'MONDOK' && tipologi !== 'ANSHOR') {
-      rowErrors.push(
-        `Tipologi Santri "${tipologiRaw}" tidak valid (harus MONDOK atau ANSHOR).`
-      );
-    }
-
-    let kelasId: number | null = null;
-    if (kelasNama) {
-      if (kelasLookupMap.size > 0) {
-        const matchedId = kelasLookupMap.get(kelasNama.toLowerCase());
-        if (matchedId === undefined) {
-          rowErrors.push(`Kelas "${kelasNama}" tidak ditemukan di master tabel kelas.`);
-        } else {
-          kelasId = matchedId;
-        }
-      } else if (!Number.isNaN(Number(kelasNama))) {
-        kelasId = Number(kelasNama);
-      }
-    }
-
-    if (noPeserta) seenNoPeserta.add(noPeserta);
-
-    if (rowErrors.length > 0) {
-      invalidRows.push({ rowNumber, rawData: data, errors: rowErrors });
-      rowErrors.forEach((msg) =>
-        errors.push({
-          rowNumber,
-          identifier: noPeserta || `Baris ${rowNumber}`,
-          field: 'Santri',
-          message: msg,
-        })
-      );
-    } else {
-      const jk = jkRaw as JenisKelamin;
-      const resolvedJkArab: JenisKelaminArab =
-        jkArabRaw === 'ذكر' || jkArabRaw === 'أنثى'
-          ? jkArabRaw
-          : jk === 'L'
-            ? 'ذكر'
-            : 'أنثى';
-
-      validRows.push({
-        no_peserta: noPeserta,
-        nis: nisRaw || null,
-        nama_latin: namaLatin,
-        nama_arab: namaArabRaw || null,
-        jk,
-        jk_arab: resolvedJkArab,
-        asal: asalRaw || null,
-        daerah: daerahArabRaw || null,
-        kelas_id: kelasId,
-        tipologi_santri: tipologi,
-        preview: {
-          kelas_nama: kelasNama || '-',
-        },
-      });
-    }
-  }
-
-  return {
-    isValid: invalidRows.length === 0 && validRows.length > 0,
-    headersDetected: headers,
-    validRows,
-    invalidRows,
-    errors,
-    summary: {
-      totalRows: rows.length,
-      validCount: validRows.length,
-      invalidCount: invalidRows.length,
-    },
-  };
-}
-
-export function downloadTemplateSantri(): void {
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([
-    ['No Peserta', 'NIS', 'Nama Latin', 'Nama Arab', 'JK', 'JK Arab', 'Asal', 'Daerah', 'Kelas', 'Tipologi Santri'],
-  ]);
-  ws['!cols'] = [
-    { wch: 14 }, { wch: 14 }, { wch: 28 }, { wch: 26 }, { wch: 6 },
-    { wch: 10 }, { wch: 18 }, { wch: 20 }, { wch: 14 }, { wch: 18 },
-  ];
-  XLSX.utils.book_append_sheet(wb, ws, 'Data_Santri');
-  XLSX.writeFile(wb, 'Template_Import_Santri.xlsx');
-}
-
-// ============================================================================
-// 4. PARSER & TEMPLATE GURU PENGAJAR (public.guru_profiles)
-// ============================================================================
-
-export async function parseGuruSpreadsheet(
-  file: File,
-  existingNipSet: Set<string> = new Set()
-): Promise<ParsePreviewResult<GuruImportRow>> {
-  const requiredHeaders = ['Nama Lengkap'];
-  const { headers, rows } = await readSheetWithAutoHeader(file, requiredHeaders);
-
-  const validRows: GuruImportRow[] = [];
-  const invalidRows: Array<{
-    rowNumber: number;
-    rawData: Record<string, unknown>;
-    errors: string[];
-  }> = [];
-  const errors: RowValidationError[] = [];
-  const seenNip = new Set<string>();
-
-  for (const { rowNumber, data } of rows) {
-    const rowErrors: string[] = [];
-
-    const nipRaw = getFieldByAlias(data, ['NIP', 'nip', 'NIP / NUPTK']);
-    const namaLengkap = getFieldByAlias(data, [
-      'Nama Lengkap',
-      'nama_lengkap',
-      'Nama Lengkap & Gelar',
-      'Nama Guru',
-    ]);
-    const namaArabRaw = getFieldByAlias(data, ['Nama Arab', 'nama_arab']);
-    const noHpRaw = getFieldByAlias(data, ['No HP', 'no_hp', 'No. HP', 'Telepon']);
-
-    if (nipRaw) {
-      if (nipRaw.length > 30) {
-        rowErrors.push('NIP maksimal 30 karakter.');
-      } else if (seenNip.has(nipRaw) || existingNipSet.has(nipRaw)) {
-        rowErrors.push(`NIP "${nipRaw}" duplikat atau sudah terdaftar di database.`);
-      }
-      seenNip.add(nipRaw);
-    }
-
-    if (!namaLengkap) {
-      rowErrors.push('Nama Lengkap wajib diisi.');
-    } else if (namaLengkap.length > 150) {
-      rowErrors.push('Nama Lengkap maksimal 150 karakter.');
-    }
-
-    if (noHpRaw && noHpRaw.length > 20) {
-      rowErrors.push('No HP maksimal 20 karakter.');
-    }
-
-    if (rowErrors.length > 0) {
-      invalidRows.push({ rowNumber, rawData: data, errors: rowErrors });
-      rowErrors.forEach((msg) =>
-        errors.push({
-          rowNumber,
-          identifier: nipRaw || namaLengkap || `Baris ${rowNumber}`,
-          field: 'Guru',
-          message: msg,
-        })
-      );
-    } else {
-      validRows.push({
-        nip: nipRaw || null,
-        nama_lengkap: namaLengkap,
-        nama_arab: namaArabRaw || null,
-        no_hp: noHpRaw || null,
-      });
-    }
-  }
-
-  return {
-    isValid: invalidRows.length === 0 && validRows.length > 0,
-    headersDetected: headers,
-    validRows,
-    invalidRows,
-    errors,
-    summary: {
-      totalRows: rows.length,
-      validCount: validRows.length,
-      invalidCount: invalidRows.length,
-    },
-  };
-}
-
-export function downloadTemplateGuru(): void {
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([
-    ['NIP', 'Nama Lengkap', 'Nama Arab', 'No HP'],
-  ]);
-  ws['!cols'] = [{ wch: 22 }, { wch: 32 }, { wch: 28 }, { wch: 18 }];
-  XLSX.utils.book_append_sheet(wb, ws, 'Data_Guru');
-  XLSX.writeFile(wb, 'Template_Import_Guru.xlsx');
-}
-
-// ============================================================================
-// 5. PARSER & TEMPLATE NILAI MATA PELAJARAN (public.nilai_mapel)
-// ============================================================================
-
-export async function parseNilaiMapelSpreadsheet(
-  file: File,
-  options: {
-    santriLookupMap: Map<string, { id: string; nama_latin: string }>; // key: no_peserta
-    mapelLookupMap: Map<string, number>; // key: nama_mapel.toLowerCase()
-    semesterLookupMap: Map<string, number>; // key: nama_semester.toLowerCase()
-    defaultSemesterId?: number; // Cadangan jika semester dipilih via dropdown UI
-  }
-): Promise<ParsePreviewResult<NilaiMapelImportRow>> {
-  const { santriLookupMap, mapelLookupMap, semesterLookupMap, defaultSemesterId } = options;
-
-  const requiredHeaders = ['No Peserta', 'Mata Pelajaran'];
-  const { headers, rows } = await readSheetWithAutoHeader(file, requiredHeaders);
-
-  const validRows: NilaiMapelImportRow[] = [];
-  const invalidRows: Array<{
-    rowNumber: number;
-    rawData: Record<string, unknown>;
-    errors: string[];
-  }> = [];
-  const errors: RowValidationError[] = [];
-
-  const seenCompositeKeys = new Set<string>();
-
-  const parseScore = (raw: string, label: string, rowErrs: string[]): number | null => {
-    if (raw === '' || raw === '-') return null;
-    const num = Number(raw.replace(',', '.'));
-    if (Number.isNaN(num) || num < 0 || num > 100) {
-      rowErrs.push(`${label} "${raw}" tidak valid (harus angka 0–100).`);
-      return null;
-    }
-    return Number(num.toFixed(2));
-  };
-
-  for (const { rowNumber, data } of rows) {
-    const rowErrors: string[] = [];
-
-    const noPeserta = getFieldByAlias(data, ['No Peserta', 'No. Peserta', 'no_peserta']);
-    const mapelNama = getFieldByAlias(data, ['Mata Pelajaran', 'Mapel', 'mata_pelajaran']);
-    const semesterNama = getFieldByAlias(data, ['Semester', 'semester']);
-    const tulisRaw = getFieldByAlias(data, ['Nilai Tulis', 'nilai_tulis', 'Tulis']);
-    const lisanRaw = getFieldByAlias(data, ['Nilai Lisan', 'nilai_lisan', 'Lisan']);
-
-    const matchedSantri = noPeserta ? santriLookupMap.get(noPeserta) : undefined;
-    if (!noPeserta) {
-      rowErrors.push('No Peserta wajib diisi.');
-    } else if (!matchedSantri) {
-      rowErrors.push(`No Peserta "${noPeserta}" tidak ditemukan di tabel santri.`);
-    }
-
-    const matchedMapelId = mapelNama ? mapelLookupMap.get(mapelNama.toLowerCase()) : undefined;
-    if (!mapelNama) {
-      rowErrors.push('Mata Pelajaran wajib diisi.');
-    } else if (matchedMapelId === undefined) {
-      rowErrors.push(`Mata Pelajaran "${mapelNama}" tidak ditemukan di master mata_pelajaran.`);
-    }
-
-    let resolvedSemesterId: number | undefined = defaultSemesterId;
-    if (semesterNama) {
-      resolvedSemesterId = semesterLookupMap.get(semesterNama.toLowerCase());
-      if (resolvedSemesterId === undefined) {
-        rowErrors.push(`Semester "${semesterNama}" tidak ditemukan di master semester.`);
-      }
-    } else if (resolvedSemesterId === undefined) {
-      rowErrors.push('Semester wajib diisi pada file Excel atau dipilih pada filter halaman.');
-    }
-
-    const nilaiTulis = parseScore(tulisRaw, 'Nilai Tulis', rowErrors);
-    const nilaiLisan = parseScore(lisanRaw, 'Nilai Lisan', rowErrors);
-
-    if (nilaiTulis === null && nilaiLisan === null) {
-      rowErrors.push('Minimal salah satu dari Nilai Tulis atau Nilai Lisan harus diisi.');
-    }
-
-    if (matchedSantri && matchedMapelId !== undefined && resolvedSemesterId !== undefined) {
-      const compositeKey = `${matchedSantri.id}::${matchedMapelId}::${resolvedSemesterId}`;
-      if (seenCompositeKeys.has(compositeKey)) {
-        rowErrors.push(
-          `Duplikat baris nilai untuk No Peserta "${noPeserta}" pada mapel "${mapelNama}" di semester yang sama.`
-        );
-      }
-      seenCompositeKeys.add(compositeKey);
-    }
-
-    if (
-      rowErrors.length > 0 ||
-      !matchedSantri ||
-      matchedMapelId === undefined ||
-      resolvedSemesterId === undefined
-    ) {
-      invalidRows.push({ rowNumber, rawData: data, errors: rowErrors });
-      rowErrors.forEach((msg) =>
-        errors.push({
-          rowNumber,
-          identifier: noPeserta || `Baris ${rowNumber}`,
-          field: 'Nilai Mapel',
-          message: msg,
-        })
-      );
-    } else {
-      validRows.push({
-        santri_id: matchedSantri.id,
-        mapel_id: matchedMapelId,
-        semester_id: resolvedSemesterId,
-        nilai_tulis: nilaiTulis,
-        nilai_lisan: nilaiLisan,
-        preview: {
-          no_peserta: noPeserta,
-          nama_santri: matchedSantri.nama_latin,
-          nama_mapel: mapelNama,
-          nama_semester: semesterNama || `ID ${resolvedSemesterId}`,
-        },
-      });
-    }
-  }
-
-  return {
-    isValid: invalidRows.length === 0 && validRows.length > 0,
-    headersDetected: headers,
-    validRows,
-    invalidRows,
-    errors,
-    summary: {
-      totalRows: rows.length,
-      validCount: validRows.length,
-      invalidCount: invalidRows.length,
-    },
-  };
-}
-
-export function downloadTemplateNilaiMapel(): void {
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([
-    ['No Peserta', 'Nama Santri', 'Mata Pelajaran', 'Semester', 'Nilai Tulis', 'Nilai Lisan'],
-  ]);
-  ws['!cols'] = [{ wch: 14 }, { wch: 28 }, { wch: 24 }, { wch: 18 }, { wch: 14 }, { wch: 14 }];
-  XLSX.utils.book_append_sheet(wb, ws, 'Nilai_Mapel');
-  XLSX.writeFile(wb, 'Template_Import_Nilai_Mapel.xlsx');
-}
-
-// ============================================================================
-// 6. EKSPOR MASTER REKAPITULASI NILAI AKHIR PONDOK (.XLSX)
-// ============================================================================
-
-export function exportMasterRekapNilai(
-  records: MasterRekapNilaiItem[],
-  fileName = `Master_Rekapitulasi_Nilai_Pondok_${new Date().toISOString().slice(0, 10)}.xlsx`
-): void {
-  const wb = XLSX.utils.book_new();
-
-  const sortedRecords = [...records]
-    .sort((a, b) => b.nilaiAkhirGabungan - a.nilaiAkhirGabungan)
-    .map((item, idx) => ({ ...item, peringkat: idx + 1 }));
-
-  const allMapelPondok = Array.from(
-    new Set(sortedRecords.flatMap((r) => Object.keys(r.nilaiPondok)))
+export function exportMasterRekapNilai(items: MasterRekapNilaiItem[]) {
+  if (items.length === 0) return;
+
+  const pondokSubjects = Array.from(
+    new Set(items.flatMap((item) => Object.keys(item.nilaiPondok)))
   );
-  const allMapelUmum = Array.from(
-    new Set(sortedRecords.flatMap((r) => Object.keys(r.nilaiUmum)))
+  const umumSubjects = Array.from(
+    new Set(items.flatMap((item) => Object.keys(item.nilaiUmum)))
   );
 
-  // Sheet 1: Rekapitulasi Master Gabungan
-  const masterRows = sortedRecords.map((r) => ({
-    Peringkat: r.peringkat,
-    'No Peserta': r.noPeserta,
-    'Nama Santri (Latin)': r.namaLatin,
-    'Nama Santri (Arab)': r.namaArab || '-',
-    JK: r.jk,
-    'Kelas Pondok': r.kelasPondok,
-    'Jenjang Formal': r.jenjangFormal,
-    'Kelas Formal': r.kelasFormal,
-    Semester: r.semester,
-    'Tahun Ajaran': r.tahunAjaran,
-    'Rata-rata Diniyah/Pondok': Number(r.rataRataPondok.toFixed(2)),
-    'Rata-rata Sekolah Umum': Number(r.rataRataUmum.toFixed(2)),
-    'Nilai Akhir Gabungan': Number(r.nilaiAkhirGabungan.toFixed(2)),
-    Predikat: r.predikat,
-  }));
-  const wsMaster = XLSX.utils.json_to_sheet(masterRows);
-  XLSX.utils.book_append_sheet(wb, wsMaster, 'Rekapitulasi_Master');
-
-  // Sheet 2: Rincian Nilai Diniyah / Kepesantrenan
-  const pondokRows = sortedRecords.map((r) => {
-    const mapelObj: Record<string, string | number> = {
-      'No Peserta': r.noPeserta,
-      'Nama Santri': r.namaLatin,
-      'Kelas Pondok': r.kelasPondok,
+  const sheetRows = items.map((item, idx) => {
+    const baseRow: Record<string, string | number> = {
+      No: idx + 1,
+      "No. Peserta": item.noPeserta,
+      "Nama Santri": item.namaLatin,
+      JK: item.jk,
+      "Kelas Pondok": item.kelasPondok,
+      Jenjang: item.jenjangFormal,
+      Semester: `${item.semester} (${item.tahunAjaran})`,
     };
-    allMapelPondok.forEach((m) => {
-      mapelObj[m] = r.nilaiPondok[m] ?? '-';
-    });
-    mapelObj['Rata-rata Pondok'] = Number(r.rataRataPondok.toFixed(2));
-    return mapelObj;
-  });
-  const wsPondok = XLSX.utils.json_to_sheet(pondokRows);
-  XLSX.utils.book_append_sheet(wb, wsPondok, 'Rincian_Nilai_Pondok');
 
-  // Sheet 3: Rincian Nilai Mapel Sekolah Umum (SMP & SMK)
-  const umumRows = sortedRecords.map((r) => {
-    const mapelObj: Record<string, string | number> = {
-      'No Peserta': r.noPeserta,
-      'Nama Santri': r.namaLatin,
-      Jenjang: r.jenjangFormal,
-      'Kelas Formal': r.kelasFormal,
-    };
-    allMapelUmum.forEach((m) => {
-      mapelObj[m] = r.nilaiUmum[m] ?? '-';
+    pondokSubjects.forEach((subj) => {
+      baseRow[`[Pondok] ${subj}`] =
+        item.nilaiPondok[subj] !== undefined ? item.nilaiPondok[subj] : "-";
     });
-    mapelObj['Rata-rata Umum'] = Number(r.rataRataUmum.toFixed(2));
-    return mapelObj;
-  });
-  const wsUmum = XLSX.utils.json_to_sheet(umumRows);
-  XLSX.utils.book_append_sheet(wb, wsUmum, 'Rincian_Nilai_Umum');
 
-  XLSX.writeFile(wb, fileName);
+    umumSubjects.forEach((subj) => {
+      baseRow[`[Umum] ${subj}`] =
+        item.nilaiUmum[subj] !== undefined ? item.nilaiUmum[subj] : "-";
+    });
+
+    baseRow["Rata-Rata Pondok"] = Number(item.rataRataPondok.toFixed(2));
+    baseRow["Rata-Rata Umum"] = Number(item.rataRataUmum.toFixed(2));
+    baseRow["Nilai Akhir Gabungan"] = Number(item.nilaiAkhirGabungan.toFixed(2));
+    baseRow["Predikat"] = item.predikat;
+
+    return baseRow;
+  });
+
+  const worksheet = XLSX.utils.json_to_sheet(sheetRows);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "Rekap_Nilai_Akhir");
+
+  const safeSemester = items[0].semester.replace(/[^a-zA-Z0-9]/g, "_");
+  const safeTahun = items[0].tahunAjaran.replace(/[^a-zA-Z0-9]/g, "_");
+  XLSX.writeFile(
+    workbook,
+    `Rekapitulasi_Nilai_Pondok_${safeSemester}_${safeTahun}.xlsx`
+  );
 }

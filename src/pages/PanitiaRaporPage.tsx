@@ -2,10 +2,11 @@ import { useState } from "react";
 import type { NavigationItem } from "../components/Sidebar";
 import PanitiaCetakRaporPanel from "../components/PanitiaCetakRaporPanel";
 import PanitiaMonitoringPanel from "../components/PanitiaMonitoringPanel";
+import PanitiaNilaiUmumPanel from "../components/PanitiaNilaiUmumPanel";
 import PanitiaRuanganSyafahiPanel from "../components/PanitiaRuanganSyafahiPanel";
 import DashboardLayout from "../layouts/DashboardLayout";
 
-type PanitiaView = "pantau" | "rapor" | "ruangan";
+type PanitiaView = "pantau" | "nilai-umum" | "rapor" | "ruangan";
 
 const navigationItems: NavigationItem[] = [
   {
@@ -13,6 +14,12 @@ const navigationItems: NavigationItem[] = [
     label: "Monitoring Nilai",
     mobileLabel: "Pantau",
     icon: "chart",
+  },
+  {
+    id: "nilai-umum",
+    label: "Nilai Mapel Umum",
+    mobileLabel: "Mapel Umum",
+    icon: "database",
   },
   { id: "rapor", label: "Cetak Rapor", mobileLabel: "Rapor", icon: "book" },
   {
@@ -36,7 +43,12 @@ export default function PanitiaRaporPage() {
       navigationItems={navigationItems}
       activeNavigationId={activeView}
       onNavigationChange={(id) => {
-        if (id === "pantau" || id === "rapor" || id === "ruangan") {
+        if (
+          id === "pantau" ||
+          id === "nilai-umum" ||
+          id === "rapor" ||
+          id === "ruangan"
+        ) {
           setActiveView(id);
         }
       }}
@@ -44,6 +56,8 @@ export default function PanitiaRaporPage() {
       <div className="panitia-content">
         {activeView === "pantau" ? (
           <PanitiaMonitoringPanel />
+        ) : activeView === "nilai-umum" ? (
+          <PanitiaNilaiUmumPanel />
         ) : activeView === "rapor" ? (
           <PanitiaCetakRaporPanel />
         ) : (

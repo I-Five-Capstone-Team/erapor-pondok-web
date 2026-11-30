@@ -51,7 +51,6 @@ describe('Pengujian Modul Excel Parser e-Rapor Pondok', () => {
       tipologi_santri: 'MONDOK',
     });
 
-    // Baris ke-3 NIS dikosongkan -> harus menjadi null (bukan string kosong)
     expect(result.validRows[2].nis).toBeNull();
     expect(result.validRows[2].tipologi_santri).toBe('ANSHOR');
   });
@@ -84,7 +83,6 @@ describe('Pengujian Modul Excel Parser e-Rapor Pondok', () => {
       no_hp: '081234567890',
     });
 
-    // Guru tanpa NIP -> harus tersimpan sebagai null
     expect(result.validRows[2].nip).toBeNull();
   });
 
@@ -125,7 +123,6 @@ describe('Pengujian Modul Excel Parser e-Rapor Pondok', () => {
     expect(result.isValid).toBe(true);
     expect(result.summary.validCount).toBe(4);
 
-    // Mapel diniyah (memiliki nilai_tulis dan nilai_lisan)
     expect(result.validRows[0]).toMatchObject({
       santri_id: 'uuid-santri-01',
       mapel_id: 10,
@@ -134,7 +131,6 @@ describe('Pengujian Modul Excel Parser e-Rapor Pondok', () => {
       nilai_lisan: 90,
     });
 
-    // Mapel sekolah umum SMK (nilai_lisan kosong -> null)
     expect(result.validRows[1]).toMatchObject({
       santri_id: 'uuid-santri-01',
       mapel_id: 11,
@@ -147,7 +143,6 @@ describe('Pengujian Modul Excel Parser e-Rapor Pondok', () => {
   it('6. Menolak nilai mapel jika No Peserta tidak ditemukan di master santri', async () => {
     const file = loadFixtureAsFile('Template_Import_Nilai_Mapel.xlsx');
 
-    // Hanya daftarkan 2026001, sehingga baris milik 2026002 harus ditolak
     const santriLookupMap = new Map([
       ['2026001', { id: 'uuid-santri-01', nama_latin: 'Ahmad Fauzan Al-Ghifari' }],
     ]);
