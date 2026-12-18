@@ -51,7 +51,7 @@ export interface MataPelajaran {
 export interface Santri {
   id: string;
   no_peserta: string;
-  nis: string | null;
+  nis?: string | null;
   nama_latin: string;
   nama_arab: string | null;
   jk: JenisKelamin | null;

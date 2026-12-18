@@ -47,9 +47,9 @@ function readNormalizedSheetRows(buffer: ArrayBuffer): {
     throw new Error("File spreadsheet kosong atau tidak memiliki sheet.");
   }
 
+// Pada fungsi readNormalizedSheetRows:
   const knownHeaders = new Set([
     "no_peserta",
-    "nis",
     "nama_latin",
     "nama_lengkap",
     "nip",
@@ -120,14 +120,12 @@ function readNormalizedSheetRows(buffer: ArrayBuffer): {
 
   return { rows: [] };
 }
-
 // ============================================================================
 // 1. MODUL SANTRI (public.santri)
 // ============================================================================
 
 export interface SantriImportRow {
   no_peserta: string;
-  nis?: string | null;
   nama_latin: string;
   nama_arab?: string | null;
   jk: "L" | "P";
@@ -149,33 +147,30 @@ export function downloadTemplateSantri() {
   const sampleRows = [
     {
       no_peserta: "2026001",
-      nis: "1020301",
-      nama_latin: "Ahmad Fauzi",
-      nama_arab: "أحمد فوزي",
+      nama_latin: "Ahmad Fauzan Al-Ghifari",
+      nama_arab: "أحمد فوزان الغفاري",
       jk: "L",
       asal: "Garut",
-      daerah: "Jawa Barat",
-      kelas: "1 KUI A",
-      tipologi_santri: "Mukim",
+      daerah: "غاروت",
+      kelas: "1 Ulya",
+      tipologi_santri: "MONDOK",
     },
     {
       no_peserta: "2026002",
-      nis: "1020302",
-      nama_latin: "Siti Aminah",
-      nama_arab: "ستي أمينة",
+      nama_latin: "Siti Aisyah Rahmawati",
+      nama_arab: "ستي عائشة رحماواتي",
       jk: "P",
       asal: "Bandung",
-      daerah: "Jawa Barat",
-      kelas: "1 KUI B",
-      tipologi_santri: "Mukim",
+      daerah: "باندونغ",
+      kelas: "2 Wustha",
+      tipologi_santri: "MONDOK",
     },
   ];
 
   const worksheet = XLSX.utils.json_to_sheet(sampleRows);
   worksheet["!cols"] = [
     { wch: 16 },
-    { wch: 16 },
-    { wch: 26 },
+    { wch: 28 },
     { wch: 24 },
     { wch: 8 },
     { wch: 18 },
@@ -193,7 +188,6 @@ export async function parseSantriSpreadsheet(
   file: File,
   refs: {
     existingNoPesertaSet?: Set<string>;
-    existingNisSet?: Set<string>;
     kelasLookupMap: Map<string, number>;
   }
 ): Promise<ParsePreviewResult<SantriImportRow>> {
@@ -204,11 +198,9 @@ export async function parseSantriSpreadsheet(
   const invalidRows: Record<string, unknown>[] = [];
   const errors: ParseRowError[] = [];
   const seenNoPeserta = new Set<string>();
-  const seenNis = new Set<string>();
 
   rows.forEach(({ rowNumber, data, raw }) => {
     const noPeserta = String(data.no_peserta ?? "").trim();
-    const nis = String(data.nis ?? "").trim();
     const namaLatin = String(data.nama_latin ?? data.nama ?? "").trim();
     const namaArab = String(data.nama_arab ?? "").trim();
     const rawJk = String(data.jk ?? data.jenis_kelamin ?? "").trim().toUpperCase();
@@ -220,7 +212,7 @@ export async function parseSantriSpreadsheet(
     const rawKelas = String(data.kelas ?? data.nama_kelas ?? "").trim();
     const tipologi = String(data.tipologi_santri ?? data.tipologi ?? "").trim();
 
-    if (!noPeserta && !namaLatin && !nis) return;
+    if (!noPeserta && !namaLatin) return;
 
     const identifier = noPeserta || namaLatin || `Baris ${rowNumber}`;
 
@@ -254,28 +246,6 @@ export async function parseSantriSpreadsheet(
       return;
     }
     seenNoPeserta.add(noPeserta);
-
-    if (nis) {
-      if (refs.existingNisSet?.has(nis)) {
-        invalidRows.push(raw);
-        errors.push({
-          rowNumber,
-          identifier,
-          message: `NIS "${nis}" duplikat atau sudah terdaftar di database.`,
-        });
-        return;
-      }
-      if (seenNis.has(nis)) {
-        invalidRows.push(raw);
-        errors.push({
-          rowNumber,
-          identifier,
-          message: `NIS "${nis}" duplikat atau sudah terdaftar di file Excel.`,
-        });
-        return;
-      }
-      seenNis.add(nis);
-    }
 
     if (!namaLatin) {
       invalidRows.push(raw);
@@ -317,7 +287,6 @@ export async function parseSantriSpreadsheet(
 
     validRows.push({
       no_peserta: noPeserta,
-      nis: nis || null,
       nama_latin: namaLatin,
       nama_arab: namaArab || null,
       jk: rawJk,

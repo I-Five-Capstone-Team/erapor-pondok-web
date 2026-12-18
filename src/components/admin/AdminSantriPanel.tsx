@@ -20,7 +20,6 @@ const PAGE_SIZE = 25;
 
 type SantriDraft = {
   no_peserta: string;
-  nis: string;
   nama_latin: string;
   nama_arab: string;
   jk: "L" | "P";
@@ -33,7 +32,6 @@ type SantriDraft = {
 
 const emptyDraft: SantriDraft = {
   no_peserta: "",
-  nis: "",
   nama_latin: "",
   nama_arab: "",
   jk: "L",
@@ -125,7 +123,6 @@ export default function AdminSantriPanel() {
     setEditingId(student.id);
     setDraft({
       no_peserta: student.no_peserta,
-      nis: student.nis ?? "",
       nama_latin: student.nama_latin,
       nama_arab: student.nama_arab ?? "",
       jk: student.jk ?? "L",
@@ -147,7 +144,6 @@ export default function AdminSantriPanel() {
     setNotice(null);
     const payload = {
       no_peserta: draft.no_peserta.trim(),
-      nis: draft.nis.trim() || null,
       nama_latin: draft.nama_latin.trim(),
       nama_arab: draft.nama_arab.trim() || null,
       jk: draft.jk,
@@ -172,7 +168,7 @@ export default function AdminSantriPanel() {
     } catch (error) {
       console.error("Gagal menyimpan data santri:", error);
       setErrorMessage(
-        "Data santri gagal disimpan. Periksa nomor peserta/NIS dan izin akses."
+        "Data santri gagal disimpan. Periksa nomor peserta dan izin akses."
       );
     } finally {
       setSaving(false);
@@ -264,13 +260,6 @@ export default function AdminSantriPanel() {
               onChange={(e) =>
                 setDraft({ ...draft, no_peserta: e.target.value })
               }
-            />
-          </label>
-          <label>
-            <span>NIS</span>
-            <input
-              value={draft.nis}
-              onChange={(e) => setDraft({ ...draft, nis: e.target.value })}
             />
           </label>
           <label>
@@ -493,7 +482,6 @@ export default function AdminSantriPanel() {
         onDownloadTemplate={downloadTemplateSantri}
         onParseFile={async (file) => {
           const refs = await fetchSantriImportReferences();
-          // Gunakan state `classes` yang sudah dimuat di komponen ini sebagai cadangan
           if (refs.kelasLookupMap.size === 0 && classes.length > 0) {
             classes.forEach((k) =>
               refs.kelasLookupMap.set(k.nama_kelas.trim().toLowerCase(), k.id)
@@ -509,7 +497,6 @@ export default function AdminSantriPanel() {
         }}
         previewColumns={[
           { header: "No. Peserta", render: (r) => r.no_peserta },
-          { header: "NIS", render: (r) => r.nis ?? "-" },
           { header: "Nama Latin", render: (r) => r.nama_latin },
           { header: "Nama Arab", render: (r) => r.nama_arab ?? "-" },
           { header: "JK", render: (r) => `${r.jk} (${r.jk_arab})` },

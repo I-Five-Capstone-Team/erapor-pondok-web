@@ -40,7 +40,6 @@ describe('Pengujian Modul Excel Parser e-Rapor Pondok', () => {
 
     expect(result.validRows[0]).toMatchObject({
       no_peserta: '2026001',
-      nis: '242510001',
       nama_latin: 'Ahmad Fauzan Al-Ghifari',
       nama_arab: 'أحمد فوزان الغفاري',
       jk: 'L',
@@ -51,22 +50,19 @@ describe('Pengujian Modul Excel Parser e-Rapor Pondok', () => {
       tipologi_santri: 'MONDOK',
     });
 
-    expect(result.validRows[2].nis).toBeNull();
     expect(result.validRows[2].tipologi_santri).toBe('ANSHOR');
   });
 
-  it('2. Menolak santri jika No Peserta atau NIS sudah ada di database', async () => {
+  it('2. Menolak santri jika No Peserta sudah ada di database', async () => {
     const file = loadFixtureAsFile('Template_Import_Santri.xlsx');
     const result = await parseSantriSpreadsheet(file, {
       existingNoPesertaSet: new Set(['2026001']),
-      existingNisSet: new Set(['242510002']),
       kelasLookupMap,
     });
 
     expect(result.isValid).toBe(false);
-    expect(result.summary.invalidCount).toBe(2);
+    expect(result.summary.invalidCount).toBe(1);
     expect(result.errors[0].message).toContain('No Peserta "2026001" sudah terdaftar');
-    expect(result.errors[1].message).toContain('NIS "242510002" duplikat atau sudah terdaftar');
   });
 
   it('3. Berhasil mem-parse Template_Import_Guru.xlsx sesuai tabel public.guru_profiles', async () => {

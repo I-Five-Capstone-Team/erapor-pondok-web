@@ -14,8 +14,8 @@ import {
 
 export async function fetchSantriImportReferences() {
   const [santriRes, kelasRes] = await Promise.all([
-    supabase.from('santri').select('no_peserta, nis'),
-    supabase.from('kelas').select('id, nama_kelas'), // Sesuaikan nama kolom kelas di tabel Anda
+    supabase.from('santri').select('no_peserta'),
+    supabase.from('kelas').select('id, nama_kelas'),
   ]);
 
   if (santriRes.error) throw santriRes.error;
@@ -23,9 +23,6 @@ export async function fetchSantriImportReferences() {
 
   const existingNoPesertaSet = new Set<string>(
     (santriRes.data ?? []).map((s) => s.no_peserta).filter(Boolean)
-  );
-  const existingNisSet = new Set<string>(
-    (santriRes.data ?? []).map((s) => s.nis).filter(Boolean)
   );
 
   const kelasLookupMap = new Map<string, number>();
@@ -35,7 +32,7 @@ export async function fetchSantriImportReferences() {
     }
   });
 
-  return { existingNoPesertaSet, existingNisSet, kelasLookupMap };
+  return { existingNoPesertaSet, kelasLookupMap };
 }
 
 export async function saveImportedSantri(rows: SantriImportRow[]) {
