@@ -1,0 +1,20 @@
+{
+  "name": "generator-pdf-rapor-template-word",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "demo": "npm run build && node dist/examples/generateDemo.js"
+  },
+  "dependencies": {
+    "@fontsource/amiri": "^5.3.0",
+    "puppeteer-core": "^24.0.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.5",
+    "typescript": "^5.8.0"
+  }
+}

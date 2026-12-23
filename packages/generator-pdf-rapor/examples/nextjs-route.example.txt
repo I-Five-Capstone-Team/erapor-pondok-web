@@ -1,0 +1,38 @@
+// CONTOH INTEGRASI DI NEXT.JS (ubah path sesuai proyek Anda)
+// File tujuan: src/app/api/rapor/[id]/route.ts
+// Contoh ini BUKAN integrasi Supabase siap jalan: implementasikan fungsi auth
+// dan mapping berdasarkan schema DB aktual sebelum digunakan.
+
+import { generateRaporPdf } from '@/reports/generateRaporPdf';
+import type { RaporData } from '@/reports/types';
+
+export const runtime = 'nodejs';
+
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  // TODO: VALIDASI sesi dan peran panitia rapor / wali kelas.
+  // TODO: Cek akses ke ID santri (wali kelas hanya kelasnya).
+  // TODO: Ambil dari Supabase: identitas, examNumber, group, status, nilai akhir,
+  //       presensi, catatan, ranking, dan QR hash resmi yang telah disahkan.
+  // TODO: Peta fields database ke kontrak RaporData, jangan membawa NIS ke output.
+  const laporan: RaporData = await loadRaporAuthorizedById(id);
+
+  const pdf = await generateRaporPdf(laporan, {
+    chromiumExecutablePath: process.env.CHROME_PATH!,
+    amiriFontPath: process.env.AMIRI_FONT_PATH!,
+    templateHtmlPath: './src/reports/rapor.html',
+    // officialStampPath: './private/assets/stempel-asli.png',
+  });
+  if (!pdf) return new Response('Santri tidak aktif', { status: 403 });
+  return new Response(new Uint8Array(pdf), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'attachment; filename="rapor.pdf"',
+      'Cache-Control': 'private, no-store'
+    }
+  });
+}
+
+// HARUS DIGANTI dengan fungsi data dan otorisasi dari aplikasi Anda.
+declare function loadRaporAuthorizedById(id: string): Promise<RaporData>;

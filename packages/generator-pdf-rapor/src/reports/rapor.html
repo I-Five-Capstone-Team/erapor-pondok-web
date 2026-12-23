@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><title>Rapor Santri</title>
+<style>
+{{FONT_CSS}}
+@page {size:A4 portrait; margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:white;color:#000;font-family:Arial,'Liberation Sans',sans-serif}
+body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.ar{font-family:'AmiriEmbedded',serif;direction:rtl;unicode-bidi:isolate}
+.sheet{position:relative;overflow:hidden;width:210mm;height:297mm;break-after:page;page-break-after:always;background:white}
+.sheet:last-of-type{break-after:auto;page-break-after:auto}
+/* FRONT: only the five identity lines and year from the Word cover. */
+.cover-body{position:absolute;top:92mm;left:24mm;right:23mm}
+.cover-year{text-align:right;font-size:22pt;font-weight:700;line-height:1.26;margin:0 0 12mm}
+.cover-year .arabic-year{display:block;font-size:25pt;text-align:center;font-weight:700}
+.cover-field{display:grid;grid-template-columns:minmax(0,1fr) 8mm 49mm;gap:1.5mm;align-items:start;min-height:17mm;margin-bottom:2.3mm}
+.cover-field .value{text-align:right;font-size:22pt;font-weight:700;line-height:1.02;border-bottom:0.32mm solid #444;min-height:13mm;padding-right:2mm;overflow-wrap:anywhere}
+.cover-field .colon{text-align:center;font-size:22pt;font-weight:700}
+.cover-field .key{text-align:right;font-size:22pt;font-weight:700;line-height:1.04}
+.cover-field.small{min-height:26mm}.cover-field.small .value{font-size:18pt;line-height:1.12}
+/* BACK: monochrome, dense table, no decorative sections not in Word. */
+.back-content{position:absolute;left:17mm;right:17mm;top:9mm;bottom:8mm}
+.bismillah{text-align:center;font-size:19pt;font-weight:700;line-height:1.1;height:15mm}
+.back-meta{display:grid;grid-template-columns:1fr 1fr;gap:9mm;height:23mm;align-items:center;margin-top:3mm;font-size:11.8pt}
+.meta-part{display:grid;grid-template-columns:30mm minmax(0,1fr);gap:1.5mm;align-items:start}
+.meta-label{text-align:right;font-weight:700;line-height:1}
+.meta-value{text-align:right;line-height:1.1;overflow-wrap:anywhere}
+.logo,.logo-placeholder{position:absolute;left:1mm;top:0mm;width:11mm;height:11mm;object-fit:contain}
+.logo-placeholder{border:0.2mm dashed #999;color:#888;display:flex;align-items:center;justify-content:center;font:6.5pt Arial,sans-serif}
+.back-grid{width:100%;border-collapse:collapse;table-layout:fixed;font-size:9.2pt}
+.back-grid td{border:0.24mm solid #111;height:4.35mm;padding:0 0.85mm;vertical-align:middle;line-height:1.00;overflow-wrap:anywhere}
+.back-grid col:nth-child(1){width:5.8%}
+.back-grid col:nth-child(2){width:20.5%}
+.back-grid col:nth-child(3){width:11.5%}
+.back-grid col:nth-child(4){width:7.3%}
+.back-grid col:nth-child(5){width:25.4%}
+.back-grid col:nth-child(6){width:29.5%}
+.back-grid .empty{background:white}
+.back-grid .words{text-align:right;font-size:11pt;white-space:nowrap}
+.back-grid .score{text-align:center;font-size:10pt;white-space:nowrap}
+.back-grid .number{text-align:left;white-space:nowrap}
+.back-grid .subject{text-align:left;padding-left:1.5mm}
+.back-grid .subject-ar{text-align:right;font-size:11.4pt}
+.back-grid tr.long td{height:7.35mm}
+.back-grid tr.long .subject-ar{font-size:10.8pt;line-height:1.05}
+.back-grid tr.long .words{font-size:10.3pt}
+.after-grid{display:grid;grid-template-columns:38% 62%;margin-top:0;align-items:stretch}
+.summary-left,.summary-right{border-collapse:collapse;table-layout:fixed;width:100%;font-size:9.3pt}
+.summary-left td,.summary-right td{border:0.22mm solid #111;height:5mm;padding:0 1mm;vertical-align:middle;line-height:1.05}
+.summary-left td:nth-child(1){width:47%;text-align:center}
+.summary-left td:nth-child(2){width:53%;text-align:right;font-size:11pt}
+.summary-right td:nth-child(1){width:13%;text-align:center}
+.summary-right td:nth-child(2){width:47%;text-align:left}
+.summary-right td:nth-child(3){width:40%;text-align:right;font-size:11.1pt}
+.subheading-row{border:0.22mm solid #111;border-bottom:0;height:5mm;line-height:5mm;text-align:center;font-size:10.5pt}
+.notes-and-attendance{width:100%;display:grid;grid-template-columns:38% 62%;margin-top:0;min-height:29.5mm}
+.absence{border-collapse:collapse;width:100%;table-layout:fixed}
+.absence td{border:0.22mm solid #111;height:7.7mm;font-size:10pt;padding:0 1mm}
+.absence td:first-child{text-align:center;width:46%}
+.absence td:last-child{text-align:right;font-size:11pt}
+.notes-area{position:relative;border:0.22mm solid #111;border-left:0;min-width:0;padding:1mm 2mm}
+.notes-label{position:absolute;right:2mm;top:0.4mm;font-size:11pt}
+.notes-value{position:absolute;right:29mm;top:7mm;left:31mm;bottom:1mm;font:9pt 'AmiriEmbedded',serif;text-align:right;overflow-wrap:anywhere}
+.note-qr{position:absolute;left:2mm;bottom:1mm;width:25mm;height:25mm}
+.note-qr svg{width:100%;height:100%;display:block}
+.stamp,.stamp-placeholder{position:absolute;right:2mm;bottom:1.2mm;width:24mm;height:21mm;object-fit:contain}
+.stamp-placeholder{border:0.24mm dashed #888;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#888;font:7pt Arial,sans-serif;line-height:1.15}
+.date{margin-top:13mm;text-align:center;font-size:12.4pt;height:9mm}
+.signatures{display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;margin-top:4mm}
+.signature{text-align:center;position:relative;min-width:0}
+.sig-title{font-size:12.7pt;font-weight:700;line-height:1.1}
+.sig-space{height:21mm;position:relative}
+.sig-image{position:absolute;top:0mm;left:50%;transform:translateX(-50%);width:28mm;height:22mm;object-fit:contain}
+.sig-name{font-size:10.1pt;font-weight:700;text-decoration:underline;line-height:1.06;overflow-wrap:anywhere}
+@media screen{body{background:#e8e8e8}.sheet{margin:12px auto;box-shadow:0 3px 13px #0002}}
+@media print{body{background:white}.sheet{margin:0;box-shadow:none}}
+</style></head>
+<body>
+<section class="sheet" aria-label="Halaman depan dari Word">
+  <main class="cover-body">
+    <div class="cover-year ar" dir="rtl">{{COVER_YEAR_LABEL}}<span class="arabic-year" dir="rtl">{{YEAR}}</span></div>
+    {{COVER_FIELDS}}
+  </main>
+</section>
+<section class="sheet" aria-label="Halaman belakang dari Word">
+  <main class="back-content">
+    {{LOGO}}
+    <div class="bismillah ar" dir="rtl">{{BISMILLAH}}</div>
+    <div class="back-meta">
+      <div class="meta-part"><div class="meta-value ar" dir="rtl">{{BACK_CLASS}}</div><div class="meta-label ar" dir="rtl">{{CLASS_LABEL}}</div></div>
+      <div class="meta-part"><div class="meta-value ar" dir="rtl">{{BACK_NAME}}</div><div class="meta-label ar" dir="rtl">{{NAME_LABEL}}</div></div>
+    </div>
+    <table class="back-grid"><colgroup><col><col><col><col><col><col></colgroup><tbody>{{SUBJECT_ROWS}}</tbody></table>
+    <div class="after-grid"><div><div class="subheading-row ar" dir="rtl">{{CONDUCT_LABEL}}</div><table class="summary-left"><tbody>{{CONDUCT_ROWS}}</tbody></table></div><div><table class="summary-right"><tbody>{{SUMMARY_ROWS}}</tbody></table></div></div>
+    <div class="notes-and-attendance"><table class="absence"><tbody><tr><td colspan="2" class="ar" dir="rtl" style="text-align:center;font-size:10.7pt">{{ABSENCE_LABEL}}</td></tr>{{ABSENCE_ROWS}}</tbody></table>
+       <div class="notes-area"><span class="notes-label ar" dir="rtl">{{NOTE_LABEL}}</span><div class="notes-value ar" dir="rtl">{{NOTES}}</div><div class="note-qr">{{QR_SVG}}</div>{{STAMP}}</div></div>
+    <div class="date ar" dir="rtl">{{ISSUE_DATE}}</div>
+    <div class="signatures">{{SIGNATURES}}</div>
+  </main>
+</section></body></html>
