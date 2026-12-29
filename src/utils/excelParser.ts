@@ -205,8 +205,6 @@ export async function parseSantriSpreadsheet(
     const namaArab = String(data.nama_arab ?? "").trim();
     const rawJk = String(data.jk ?? data.jenis_kelamin ?? "").trim().toUpperCase();
     const rawJkArab = String(data.jk_arab ?? "").trim();
-    const tempatLahir = String(data.tempat_lahir ?? "").trim();
-    const tanggalLahir = String(data.tanggal_lahir ?? "").trim();
     const asal = String(data.asal ?? "").trim();
     const daerah = String(data.daerah ?? "").trim();
     const rawKelas = String(data.kelas ?? data.nama_kelas ?? "").trim();
@@ -291,8 +289,6 @@ export async function parseSantriSpreadsheet(
       nama_arab: namaArab || null,
       jk: rawJk,
       jk_arab: jkArab,
-      tempat_lahir: tempatLahir || null,
-      tanggal_lahir: tanggalLahir || null,
       asal: asal || null,
       daerah: daerah || null,
       kelas_id: kelasId,
