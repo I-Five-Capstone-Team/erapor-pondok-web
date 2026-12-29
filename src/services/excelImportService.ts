@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { supabase } from "../lib/supabase";
 import {
   SantriImportRow,
   GuruImportRow,
@@ -6,7 +6,7 @@ import {
   MasterRekapNilaiItem,
   exportMasterRekapNilai,
   NilaiMapelReferences,
-} from '../utils/excelParser';
+} from "../utils/excelParser";
 
 // ============================================================================
 // A. SANTRI (public.santri)
@@ -14,15 +14,15 @@ import {
 
 export async function fetchSantriImportReferences() {
   const [santriRes, kelasRes] = await Promise.all([
-    supabase.from('santri').select('no_peserta'),
-    supabase.from('kelas').select('id, nama_kelas'),
+    supabase.from("santri").select("no_peserta"),
+    supabase.from("kelas").select("id, nama_kelas"),
   ]);
 
   if (santriRes.error) throw santriRes.error;
   if (kelasRes.error) throw kelasRes.error;
 
   const existingNoPesertaSet = new Set<string>(
-    (santriRes.data ?? []).map((s) => s.no_peserta).filter(Boolean)
+    (santriRes.data ?? []).map((s) => s.no_peserta).filter(Boolean),
   );
 
   const kelasLookupMap = new Map<string, number>();
@@ -36,12 +36,22 @@ export async function fetchSantriImportReferences() {
 }
 
 export async function saveImportedSantri(rows: SantriImportRow[]) {
-  // Hapus properti `preview` agar sesuai dengan kolom tabel public.santri
-  const payload = rows.map(({ preview, ...dbFields }) => dbFields);
+  const payload = rows.map((r) => ({
+    no_peserta: r.no_peserta,
+    nama_latin: r.nama_latin,
+    nama_arab: r.nama_arab ?? null,
+    jk: r.jk,
+    jk_arab: r.jk_arab ?? null,
+    asal: r.asal ?? null,
+    daerah: r.daerah ?? null,
+    kelas_id: r.kelas_id ?? null,
+    tipologi_santri: r.tipologi_santri ?? null,
+    is_active: r.is_active,
+  }));
 
   const { error } = await supabase
-    .from('santri')
-    .upsert(payload, { onConflict: 'no_peserta' });
+    .from("santri")
+    .upsert(payload, { onConflict: "no_peserta" });
 
   if (error) throw error;
 }
@@ -51,11 +61,11 @@ export async function saveImportedSantri(rows: SantriImportRow[]) {
 // ============================================================================
 
 export async function fetchGuruImportReferences() {
-  const { data, error } = await supabase.from('guru_profiles').select('nip');
+  const { data, error } = await supabase.from("guru_profiles").select("nip");
   if (error) throw error;
 
   const existingNipSet = new Set<string>(
-    (data ?? []).map((g) => g.nip).filter(Boolean)
+    (data ?? []).map((g) => g.nip).filter(Boolean),
   );
   return { existingNipSet };
 }
@@ -63,7 +73,7 @@ export async function fetchGuruImportReferences() {
 export async function saveImportedGuru(rows: GuruImportRow[]) {
   // Catatan: Karena guru_profiles.id merujuk ke auth.users(id),
   // panggil Supabase Edge Function / RPC admin untuk membuat akun auth sekaligus profil guru
-  const { error } = await supabase.functions.invoke('bulk-create-guru', {
+  const { error } = await supabase.functions.invoke("bulk-create-guru", {
     body: { gurus: rows },
   });
 
@@ -101,7 +111,10 @@ export async function fetchNilaiMapelReferences(): Promise<NilaiMapelReferences>
     }
   });
 
-  const umumMapelLookupMap = new Map<string, { id: number; nama_latin: string }>();
+  const umumMapelLookupMap = new Map<
+    string,
+    { id: number; nama_latin: string }
+  >();
   const pondokMapelSet = new Set<string>();
 
   (mapelRes.data ?? []).forEach((m) => {
@@ -114,10 +127,16 @@ export async function fetchNilaiMapelReferences(): Promise<NilaiMapelReferences>
 
     if (kategori === "Umum") {
       if (kode) {
-        umumMapelLookupMap.set(kode.toLowerCase(), { id, nama_latin: displayLabel || kode });
+        umumMapelLookupMap.set(kode.toLowerCase(), {
+          id,
+          nama_latin: displayLabel || kode,
+        });
       }
       if (namaLatin) {
-        umumMapelLookupMap.set(namaLatin.toLowerCase(), { id, nama_latin: displayLabel });
+        umumMapelLookupMap.set(namaLatin.toLowerCase(), {
+          id,
+          nama_latin: displayLabel,
+        });
         if (tingkat) {
           umumMapelLookupMap.set(`${namaLatin} (${tingkat})`.toLowerCase(), {
             id,
@@ -142,7 +161,8 @@ export async function fetchNilaiMapelReferences(): Promise<NilaiMapelReferences>
     const id = Number(sem.id);
     const nama = String(sem.semester ?? sem.nama ?? "").trim();
     const tahun = String(sem.tahun_ajaran ?? "").trim();
-    const label = tahun && nama ? `${nama} ${tahun}` : nama || tahun || `Semester ${id}`;
+    const label =
+      tahun && nama ? `${nama} ${tahun}` : nama || tahun || `Semester ${id}`;
 
     if (sem.is_active) {
       defaultSemester = { id, label };
@@ -187,7 +207,7 @@ function tentukanPredikat(nilai: number): string {
 
 export async function exportRekapitulasiNilaiSemester(
   semesterId?: number,
-  kelasId?: number
+  kelasId?: number,
 ): Promise<number> {
   const [semRes, kelasRes, mapelRes, santriRes] = await Promise.all([
     supabase.from("semester").select("*"),
@@ -218,7 +238,7 @@ export async function exportRekapitulasiNilaiSemester(
   const semesters = semRes.data ?? [];
   const targetSem = semesterId
     ? semesters.find((s) => Number(s.id) === semesterId)
-    : semesters.find((s) => s.is_active) ?? semesters[0];
+    : (semesters.find((s) => s.is_active) ?? semesters[0]);
 
   if (!targetSem) {
     throw new Error("Data semester tidak ditemukan.");
@@ -232,22 +252,23 @@ export async function exportRekapitulasiNilaiSemester(
   const { data: gradesData, error: gradesErr } = await supabase
     .from("nilai_mapel")
     .select(
-      "santri_id, mapel_id, nilai_tulis, nilai_lisan, nilai_akhir_asli, nilai_akhir_display"
+      "santri_id, mapel_id, nilai_tulis, nilai_lisan, nilai_akhir_asli, nilai_akhir_display",
     )
     .eq("semester_id", Number(targetSem.id));
 
   if (gradesErr) throw gradesErr;
 
   const kelasMap = new Map<number, string>(
-    (kelasRes.data ?? []).map((k) => [Number(k.id), String(k.nama_kelas ?? "-")])
+    (kelasRes.data ?? []).map((k) => [
+      Number(k.id),
+      String(k.nama_kelas ?? "-"),
+    ]),
   );
-  const mapelMap = new Map(
-    (mapelRes.data ?? []).map((m) => [Number(m.id), m])
-  );
+  const mapelMap = new Map((mapelRes.data ?? []).map((m) => [Number(m.id), m]));
 
   const rekapItems: MasterRekapNilaiItem[] = students.map((santri) => {
     const santriGrades = (gradesData ?? []).filter(
-      (g) => g.santri_id === santri.id
+      (g) => g.santri_id === santri.id,
     );
     const nilaiPondok: Record<string, number> = {};
     const nilaiUmum: Record<string, number> = {};
@@ -293,7 +314,7 @@ export async function exportRekapitulasiNilaiSemester(
           : rataRataUmum;
 
     const namaKelas = santri.kelas_id
-      ? kelasMap.get(Number(santri.kelas_id)) ?? "-"
+      ? (kelasMap.get(Number(santri.kelas_id)) ?? "-")
       : "-";
     const isSmk =
       namaKelas.toUpperCase().includes("SMK") ||
